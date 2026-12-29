@@ -7,25 +7,13 @@ metadata:
 
 # Kuskus
 
-Make the repository easy for coding agents to understand, run, verify, review, and maintain. Adapt the existing project instead of imposing a universal template. Follow the repository-as-system-of-record principles in [OpenAI's Harness Engineering guide](https://openai.com/index/harness-engineering/).
+Build the shortest reliable path from a requested change to observable evidence. Adapt the existing project; do not install a workflow for its own sake.
 
 ## Operating contract
 
-Kuskus has two modes:
+Setup commands maintain the repository. Ordinary work starts at its `AGENTS.md`, not here. Bootstrap a short local map: the constraints that cannot be inferred from the code, a working check command, and links to the local workflow and receipt. Follow local context as needed; don't duplicate the map into every reference.
 
-- **Setup and maintenance:** `$kuskus init`, `status`, `doctor`, `upgrade`, `reconcile`, `harden`, and `gc` create or maintain the repository workflow.
-- **Repository work:** after initialization, the generated `AGENTS.md` operating contract applies to every feature, bug fix, refactor, documentation, and configuration task. Do not invoke setup commands for ordinary work unless the workflow itself is stale or broken.
-
-The target `AGENTS.md` bootstraps the full contract in [Repository-local work after initialization](references/workflows.md#repository-local-work-after-initialization). At every task start, the agent must:
-
-- inspect existing code, callers, commands, tests, requirements, and user-owned changes;
-- state the actual problem, observable acceptance criteria, non-goals, and smallest safe scope;
-- reuse the cheapest existing check that can falsify the changed contract;
-- use strict TDD (`red -> green -> refactor`) only for applicable behavior code, with proportionate verification for other surfaces, and add or extend tests only for uncovered behavior, boundaries, failure modes, or invariants;
-- run verification, review the result, and report concrete pass, fail, skipped, or blocked evidence with its actual scope, including unexercised surfaces;
-- remove only evidenced, in-scope slop with the smallest safe diff.
-
-`init` bootstraps this concise contract and its command/evidence links; it does not need to be invoked for ordinary work.
+Use the cheapest check that would notice a wrong result. Widen the check when an interface, important invariant or irreversible effect is at stake; never skip mandatory checks or approvals. The [task workflow](references/workflows.md#repository-local-work-after-initialization) shows examples. Profiles choose installed capabilities, not the number of steps in a task.
 
 ## Commands
 
@@ -41,31 +29,13 @@ Treat natural-language equivalents as the same commands. For `init`, a supplied 
 
 ## Route the request
 
-- For `init`, read [profiles.md](references/profiles.md), then [workflows.md](references/workflows.md), [manifest.md](references/manifest.md), and [acceptance.md](references/acceptance.md).
-- For `upgrade`, read all four references and install only the missing higher-profile outcomes.
-- For `status`, read [workflows.md](references/workflows.md) and [manifest.md](references/manifest.md).
-- For `doctor`, `gc`, or `reconcile`, read [workflows.md](references/workflows.md), [manifest.md](references/manifest.md), and [acceptance.md](references/acceptance.md).
-- For `harden`, read [workflows.md](references/workflows.md), [acceptance.md](references/acceptance.md), and [manifest.md](references/manifest.md); inspect the repository's existing tests, validators, linters, architecture rules, and instructions before choosing a remediation.
+Use the requested operation's section in [workflows](references/workflows.md). Consult [profiles](references/profiles.md) to choose installed outcomes, the [schema](references/manifest.md) when reading or writing a receipt, and [acceptance](references/acceptance.md) for the operation's evidence. Do not load unrelated sections for ordinary repository work.
 
-## Adaptive execution delegation
+## Delegation and boundaries
 
-- The primary agent owns discovery, scope, approvals, architecture decisions, independent review, final verification, and reporting.
-- After discovery and any required approval, choose local execution or bounded delegation based on task size, available workers, and confidence needs. Delegation is execution policy, not a repository capability or correctness invariant.
-- Prefer a native `luna_worker` when installed and available, without overriding its model or reasoning settings.
-- Keep tiny tasks local when coordination overhead is larger than the work. Use multiple independent workers for bounded investigation or review when that materially improves confidence.
-- If delegation is unavailable or fails, continue locally once and report the fallback honestly. Do not delegate merely to satisfy a fixed worker count.
-- Include in any worker prompt: absolute target and requirements paths (or `none`), command/profile, write ownership, repository constraints, relevant references, checks to run, and preservation/no-commit/no-external-write rules.
-- `status` and `doctor` remain read-only (`status` runs no checks; `doctor` uses check-only modes). `gc` requires approval before material deletion. `reconcile` requires approval before material tracked deletion. `harden` requires approval for changes outside the repository's established guardrail surfaces.
-- `gc --dry-run` is read-only and must never treat arbitrary tracked product code as a deletion candidate.
+Keep tiny changes local. Delegate a bounded piece only when authorized and useful; the primary agent retains approval, verification and reporting. A mandatory worker count or model is not a safety check. If a worker fails, respect the user's execution constraints rather than silently substituting a worker.
 
-## Invariants
-
-- Inspect before asking. Ask only for product or infrastructure choices that cannot be established from the repository or requirements.
-- Treat code and executable configuration as current-state evidence; treat PRDs and requirements as intended-state evidence. Ask when a material conflict cannot be resolved safely.
-- Preserve user-owned work, existing stack choices, and valid repository instructions. Merge rather than replace.
-- Reuse existing commands, task runners, test frameworks, CI, and observability. Prefer standard-library and native platform features; add the minimum dependency only when an applicable profile outcome otherwise cannot work.
-- Deterministic recurring failures prefer an executable guardrail (test, validator, lint, architecture check, or eval) over more prose. Use documentation when the rule is contextual or cannot be checked safely.
-- Do not read likely secret files, provision external resources, create automations, commit, push, open a PR, or merge.
-- Direct execution is authorized after context is sufficient. Stop for overwrite conflicts, material deletion, secrets, external provisioning, or a product choice that changes the scaffold substantially.
-- Match the user's language for interviews and reports. Keep generated repository documentation in the repository's established language; default to English when none exists.
-- Finish with evidence: target and effective profile, created or updated artifacts, preserved artifacts, commands and verification evidence, review outcome, and explicit deferred, partial, or not-applicable capabilities.
+- Preserve valid user instructions, imports, dirty work, and existing tooling. Merge or propose a conflict; don't replace. Ask before a material product choice or any irreversible action.
+- Do not read likely secrets, provision external resources, create automations, commit, push, open a PR, or merge. `reconcile` must not delete tracked artifacts without approval. `harden` needs approval beyond established guardrail surfaces.
+- Reuse existing tests, task runners, CI and observability. Turn a repeated or high-impact, reproducible failure into an executable guardrail where safe. Leave context-dependent judgment in short guidance.
+- Report in the user's language; preserve the repository language (English if none). For maintenance, report target/profile, material changes and preserved work, observed checks, and any deferred or blocked outcomes. Never claim a live or interactive path was tested when it wasn't.

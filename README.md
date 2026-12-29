@@ -48,9 +48,9 @@ KUSKUS_E2E_COMMAND="python <repo>/scripts/omp_e2e.py" python tests/run.py --e2e
 $env:KUSKUS_E2E_COMMAND = "python <repo>/scripts/omp_e2e.py"; python tests/run.py --e2e
 ```
 
-`scripts/bench.py` runs four cases (init on empty-node, status/doctor/gc-dry-run on dirty-repo) and grades them with the static suite's own assertions; the adapter path must be absolute because `run.py` invokes the adapter with the fixture copy as working directory. The driver strips `fixture.json` (the fixtures' expected-values key) from graded copies and runs each case in an isolated OMP session (`--no-extensions --skills kuskus*`), with a per-case cap set by `KUSKUS_BENCH_MAX_TIME` (default 600 seconds; init on slower models often needs more). The full `--e2e` matrix asserts byte-identical init convergence across two independent agent runs, which is strict for LLM adapters; the small benchmark is the practical default.
+Use `python scripts/bench/ab_bench.py --tasks t1-blank-cells --arms bare,minimal,domain-only,legacy,lean --reps 1 --seed 42` to **preview** the ablation; `--graders-only` exercises reference fixes offline. The legacy arm is pinned to the pre-candidate skill; lean uses this checkout. Provider-backed benchmarking is opt-in. The [previous benchmark report](docs/benchmark-report.md) concerns the historical harness only: all 60 cells passed while the treatment used more tokens. It does not establish that lean is cheaper or better.
 
-`scripts/bench/ab_bench.py` is an A/B task benchmark for a fresh `pi` install. It runs three arms (control: bare corpus, placebo: generic AGENTS.md, treatment: corpus prepared by `kuskus init`) over the same Python corpus copy with goal-based prompts, skills and extensions disabled, and grades each run with the corpus unittest suite plus a hidden grader injected after the session. Grading is edit-proof: `tests/` is restored to its pre-session state before grading, and the hash-freeze invariant covers `data/`, dependency manifests, `README.md`, and `AGENTS.md` — so TDD test extensions neither help nor hurt. Beyond pass rates, `--report` prints correctness-artifact signals from each transcript (test files authored, verification runs, verify-before-edit discipline) plus mutation grading: agent-authored tests are re-run against the pre-session source as a free mutant, with shipped repros excluded, so `pins_mutant` means the agent's own tests genuinely pin the defect. The full methodology and results of the luna benchmark runs are in [docs/benchmark-report.md](docs/benchmark-report.md).
+The separate `scripts/bench.py` exercises init and the read-only status, doctor and dry-run cleanup on fixture copies. Its live mode and the E2E adapter above may consume provider quota; neither is necessary for the static suite.
 
 ## Profiles
 
@@ -64,19 +64,11 @@ Profiles are cumulative but not rigid. A capability can be marked `partial`, `de
 
 ## Repository work after initialization
 
-`init` bootstraps the operating contract into the target repository's `AGENTS.md`. The canonical task loop is [documented in the workflow reference](skills/kuskus/references/workflows.md#repository-local-work-after-initialization) and applies to ordinary feature, bug-fix, refactor, documentation, and configuration work without re-running Kuskus setup commands.
+**Lean is an evaluation candidate, not a proven replacement.** To try it before adoption, use this candidate checkout on a copied repository and run `init auto` there. Existing valid contracts, stricter project rules and required CI remain in force; don't replace a team's contract just to shorten it.
 
-The baseline contract is discoverable through `AGENTS.md`, `docs/index.md`, and the manifest. Project checks, behavior tests, proportionate evaluations, and required CI checks provide enforcement where the target can support them. Strict TDD applies only to applicable behavior code; other surfaces use their appropriate verification path.
+`AGENTS.md` gives the native check and points to details on demand. A full-profile repo can verify a broken documentation link by opening its destination. A lite-profile repo changing cleanup rules should instead exercise the command in a disposable fixture and prove that a user-owned file survives. A profile describes what's **installed**, not how much ceremony every task owes. See the [task workflow](skills/kuskus/references/workflows.md#repository-local-work-after-initialization).
 
-## Delegation
-
-Delegation is execution policy, not a correctness invariant:
-
-- The primary agent owns discovery, scope, approvals, architecture decisions, review, and final verification.
-- Prefer a bounded `luna_worker` when it is installed and delegation lowers cost or improves confidence.
-- Keep tiny tasks local when coordination costs more than execution.
-- Use multiple independent workers for bounded review or investigation when that materially improves confidence.
-- If delegation is unavailable, continue locally and report the fallback honestly.
+Run the check that would catch a wrong result, add coverage when it is missing, and state what remains untested. Delegate only when authorized and useful: the primary agent owns approval and final verification, and small changes don't need a separate reviewer.
 
 ## Install
 

@@ -2,6 +2,8 @@
 
 Date: 2026-09-21 · Model: `openai-codex/gpt-5.6-luna` (pinned snapshot ID, OAuth) · Harness: `pi` 0.86.1, fresh install, no extensions.
 
+> Historical v2 results, not a v3 evaluation. For the current safe runner and limitations, see [the v3 protocol](benchmark-v3.md).
+
 ## 1. Question
 
 Does initializing a repository with `kuskus init` (treatment) change coding-agent behavior and outcomes versus a bare repository (control) or a repository with only a generic layout guide (placebo)?
@@ -130,16 +132,5 @@ Treatment median cost per cell: $0.0038–0.0088 (Run 1), $0.0049 (Run 2) versus
 
 ## 10. Reproduction
 
-```text
-# offline grader checks (no tokens)
-KUSKUS_BENCH_GRADERS_ONLY=1 python scripts/bench/ab_bench.py --tasks t4-weighted-mean
-
-# prepare treatment cache (one-off)
-KUSKUS_INIT_COMMAND="python <repo>/scripts/bench/pi_init.py" python scripts/bench/ab_bench.py --prepare
-
-# run a matrix
-BENCH_LOG=<fresh-file> KUSKUS_BENCH_REPS=5 python scripts/bench/ab_bench.py
-python scripts/bench/ab_bench.py --report <log>
-```
-
-Raw logs: `%TEMP%\kuskus-luna-full-v2.jsonl`, `%TEMP%\kuskus-luna-t4.jsonl`. Transcripts: `%TEMP%\kuskus-ab-bench-transcripts\`.
+The historical matrix and totals above were collected at the v2 revision. For current
+offline checks and the explicit opt-in paid protocol, see [benchmark-v3.md](benchmark-v3.md).
