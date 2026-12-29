@@ -17,19 +17,19 @@ Ask only when a conflict changes a material product or infrastructure choice.
 
 ## Repository-local work after initialization
 
-For every task, the contract below applies to ordinary feature, bug-fix, refactor, documentation, and configuration work in an initialized target. It is bootstrapped into that target's `AGENTS.md`; it does not re-invoke `init` or another Kuskus setup command for every task.
+Start at the affected entry point and its local instructions. Protect existing user work; don't run setup again. Read the knowledge index when you need a decision or domain rule, and the receipt when you need a command or capability. Neither is required reading for a typo.
 
-1. Read the target `AGENTS.md`, `docs/index.md`, `.harness/manifest.json`, and relevant source-of-truth docs.
-2. Inspect current behavior, callers, commands, tests, requirements, and user-owned changes.
-3. Record the problem, observable acceptance criteria, non-goals, and smallest safe scope. Challenge unsupported assumptions before implementation.
-4. Identify the changed observable contract and the callers or boundaries it affects.
-5. Reuse the cheapest existing check that can falsify that contract. A cheap but irrelevant check is not evidence, an existing passing test that never reaches the defect is not a reproduction, and required CI checks are not weakened to make reuse cheaper.
-6. For applicable behavior code, follow strict TDD (`red -> green -> refactor`): an existing failing behavior test satisfies the red step, and a new test file is not mandatory. Add or extend a test only for an uncovered behavior, boundary, failure mode, or invariant, and derive its expected result from the requirement, never from the implementation under test.
-7. Use the closest appropriate executable scenario for UI, integration, configuration, infrastructure, and other non-unit-test surfaces, and apply proportionate verification there. Report a smoke or reproduction as such, not as strict TDD.
-8. Broaden verification to affected integration boundaries and plausible regressions, and stop adding checks once the acceptance criteria and those risks are covered. Report unexercised surfaces explicitly.
-9. Review the diff and result, and report pass, fail, skipped, or blocked evidence.
-10. Remove only evidenced in-scope slop with the smallest safe diff. Heuristic unused-code detection alone never authorizes deleting tracked product code.
-11. Send deterministic recurring failures through `harden` so they become executable guardrails where possible.
+Pick verification by **what could go wrong**, not the repository profile. No risk label, written plan, non-goals list or worker handoff is required to make this choice:
+
+| Change | Useful evidence | Stop when… |
+| --- | --- | --- |
+| Local and reversible, e.g. correcting a guide link | Inspect the diff and open the target or check the link. | The intended text or destination is correct; don't run an unrelated build. |
+| Observable behavior, e.g. parsing a blank field | Run the public entry point with an example that distinguishes the requested behavior from the old one. For a bug, reproduce it before changing code when feasible. Use an existing test if it reaches the defect; add a regression only for a coverage gap. | The changed outcome and affected callers are covered. Don't require a new file or a ritual red/green cycle for a refactor whose existing tests already exercise the contract. |
+| Consequential boundary, e.g. changing cleanup targets or a ledger write | State the invariant and affected consumers. First test against a disposable or copied fixture; include a negative control such as a user-owned file that must survive or a rejected transfer that must leave both balances unchanged. Run applicable integration and required CI checks. | The protected state and expected result have independent evidence, or the gap is clearly reported. Obtain required approvals before irreversible actions. |
+
+These are examples, not gates to fill out. A one-line change to a deletion rule is still consequential. All paths retain mandatory CI, permission and scope boundaries. Report the outcome, what actually ran (or was blocked), and any material untested surface; do not substitute a passing unrelated check or infer whole-system correctness.
+
+For a repeated or high-impact failure with a reliable signal, use `harden` to extend a test, validator, type, or CI check at its actual boundary. Avoid adding a behavioral checklist to every future task.
 
 ## Verification decisions
 
@@ -75,7 +75,7 @@ For an existing repository:
 - Preserve dirty and untracked user work. Do not stage it.
 - Select project-shape adapters from existing tools; do not add browser, emulator, telemetry, or container dependencies merely to fill a profile.
 
-- For `AGENTS.md`, retain valid constraints and import directives. Bootstrap the concise repository-local operating contract and its links, but do not silently discard rules whose validity is uncertain.
+- For `AGENTS.md`, retain valid constraints and import directives. For a fresh bootstrap, put the project's native check and exceptional constraints in the local map; link to `docs/index.md#task-workflow` and `.harness/manifest.json`. The index may point to existing, project-owned guidance instead of copying it. Keep existing, valid contracts (including stricter ones) on re-init, upgrade or reconcile. Propose any replacement explicitly; uncertainty is not overwrite permission.
 - Install the selected profile, including the baseline operating contract, run the smallest checks that prove each changed capability, and write or update the v2 manifest from observed results. Do not mark `agent_workflow` implemented until its bootstrap content, links, command map, verification evidence, and a recorded check/test/eval command pass inspection when available. Re-running `init` must converge: no duplicate sections, scripts, workflows, dependencies, or verification entries.
 
 ## Status
@@ -141,7 +141,7 @@ Use `harden <failure-description|issue|log-path>` to close the feedback loop:
    - observability gap;
    - agent-legibility/tooling gap;
    - review gap.
-4. Choose the smallest durable remediation, extending an existing guardrail for the same failure class before adding a parallel check or instruction. Keep separate cases for distinct boundary risks rather than capping the number of checks. Prefer a deterministic test, validator, lint, architecture check, or evaluation for deterministic recurring failures. Use a concise instruction or knowledge update for contextual rules that cannot be checked safely.
+4. Choose the smallest durable remediation, extending an existing guardrail for the same failure class before adding a parallel check or instruction. Keep separate cases for distinct boundary risks rather than capping the number of checks. Prefer a deterministic test, validator, lint, architecture check, or evaluation for a repeated or high-impact, reproducible failure. Use a concise instruction or knowledge update for contextual rules that cannot be checked safely.
 5. Preserve existing user-owned rules and conventions. Merge rather than replace; never turn the failure into a generic manual without checking for executable enforcement first.
 6. Run the new guardrail against the original failure class and the correct case where safe, add regression/evaluation evidence where practical, and update the matching manifest capability and stable `verify` entries. When the control cannot be exercised, report that limitation instead of calling the guardrail validated.
 

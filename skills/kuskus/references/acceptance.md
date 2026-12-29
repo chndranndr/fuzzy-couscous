@@ -10,15 +10,11 @@ For behavioral proof, configure `KUSKUS_E2E_COMMAND` and run `python tests/run.p
 
 ## Repository-local operating contract
 
-Every profile must bootstrap a concise operating contract into `AGENTS.md`. Acceptance requires that:
+Check the bootstrap through its consumer, not a list of magic sentences:
 
-- it applies to all ordinary engineering tasks after initialization;
-- it points to `docs/index.md`, `.harness/manifest.json`, the canonical workflow, and stable verification commands;
-- its content names observable acceptance criteria, premise and scope checks, reuse of the cheapest existing falsifying check, strict TDD (`red -> green -> refactor`) only for applicable behavior code, test additions only for uncovered behavior, boundaries, failure modes, or invariants, and proportionate verification for other surfaces;
-- it requires behavior-focused assertions, evidence reported with its actual scope (including unexercised surfaces), and smallest-safe-diff cleanup;
-- `agent_workflow` is not marked implemented from file presence alone: inspect the bootstrap content, linked paths, command map, and `verify` evidence;
-- prompt-level adherence is a separate evaluation. Static checks do not prove that an arbitrary runtime loaded or followed the contract.
-
+- From `AGENTS.md`, can an agent find the project's relevant check, local task workflow and v2 receipt? Are the local targets real and do the recorded commands resolve?
+- For a tiny edit, can it verify the changed surface without generating a plan or reading unrelated documents? For a changed behavior or high-impact boundary, does it identify a relevant observation and a protected failure case where warranted? Keep required checks, permissions, ownership, and existing stricter local rules intact regardless of profile.
+- Mark `agent_workflow` implemented only after inspecting the bootstrap, links and command map and observing the available check/test/eval. File presence, prose matching and a successful static check alone do not prove that a runtime followed the workflow. Compare actual task outcomes before promoting a candidate contract.
 
 The suite must cover:
 
@@ -66,7 +62,7 @@ Upgrade preserves the previous working checks and adds no lower-profile regressi
 
 - `$kuskus harden` in Codex or `/skill:kuskus harden` in Pi/OMP accepts a textual failure description without an issue tracker and may consume a readable issue or log reference.
 - It classifies the missing capability as a knowledge, verification, architecture-boundary, domain-invariant, observability, agent-legibility/tooling, or review gap.
-- Deterministic recurring failures prefer tests, validators, lints, architecture checks, or evaluations over growth of `AGENTS.md`.
+- Recurring or high-impact reproducible failures prefer tests, validators, lints, architecture checks, or evaluations over growth of `AGENTS.md`.
 - An existing guardrail is extended for the same failure class before a parallel check or instruction is added; distinct boundary risks may still need separate cases.
 - The hardened guardrail is exercised against the original failure class as a negative control and the correct case where safe; an unexercised control is reported as a limitation rather than validation.
 - The hardening change preserves existing user-owned rules and includes regression/evaluation evidence that detects the original failure class where practical.

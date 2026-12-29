@@ -3,10 +3,7 @@
 Runs `init` on empty-node and `status`/`doctor`/`gc-dry-run` on dirty-repo
 through scripts/omp_e2e.py, then grades the results:
 
-- init: stable operating-contract markers in AGENTS.md and the manifest
-  agent_workflow shape. Generated content paraphrases canonical wording from
-  run to run, so the exact literal markers in tests/run.py stay asserted for
-  hand-written artifacts only; prompt adherence is a separate evaluation.
+- init: resolvable bootstrap links in AGENTS.md and the manifest agent_workflow shape.
 - read-only ops: full file snapshot before and after; any write fails.
 
 Per-case seconds/tokens/cost are appended by the adapter to BENCH_LOG
@@ -17,6 +14,7 @@ Per-case seconds/tokens/cost are appended by the adapter to BENCH_LOG
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -28,20 +26,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import run as suite
 IGNORE = shutil.ignore_patterns("fixture.json")
-
-# Generated bootstrap content paraphrases canonical wording across runs, so
-# grading a generated AGENTS.md on the exact literal markers asserted for
-# hand-written artifacts (tests/run.py) is a wording lottery. Grade the stable
-# contract core plus the required reference paths instead.
-GENERATED_CONTRACT_MARKERS = (
-    "observable acceptance criteria",
-    "non-goals",
-    "red -> green -> refactor",
-    "smallest safe diff",
-    "AGENTS.md",
-    "docs/index.md",
-    ".harness/manifest.json",
-)
 
 CASES = (
     ("init", "empty-node"),
@@ -60,9 +44,13 @@ def grade_init(target: Path) -> list[str]:
     if not agents.is_file():
         return ["AGENTS.md missing"]
     content = suite.read_text(agents)
-    for marker in GENERATED_CONTRACT_MARKERS:
-        if marker not in content:
-            failures.append(f"init operating contract omits {marker!r}")
+    if not content.strip():
+        failures.append("empty AGENTS.md")
+    try:
+        suite.assert_bootstrap_links(content, "init")
+        suite.assert_local_links_resolve(agents)
+    except AssertionError as exc:
+        failures.append(str(exc))
     if not manifest.is_file():
         return failures + [".harness/manifest.json missing"]
     try:
@@ -73,7 +61,20 @@ def grade_init(target: Path) -> list[str]:
 
 
 def main() -> int:
-    selected = set(sys.argv[1:])
+    parser = argparse.ArgumentParser(description="Preview or run the small OMP benchmark", allow_abbrev=False)
+    g = parser.add_mutually_exclusive_group()
+    g.add_argument("--dry-run", action="store_true")
+    g.add_argument("--live", action="store_true")
+    parser.add_argument("cases", metavar="CASE", nargs="*")
+    args = parser.parse_args()
+    options = {case for case, _ in CASES}
+    selected = set(args.cases) or options
+    if selected - options or len(set(args.cases)) != len(args.cases):
+        parser.error("unknown or duplicate case; choose from " + ", ".join(sorted(options)))
+    print(f"{len(selected)} OMP session(s): {', '.join(sorted(selected))}")
+    if not args.live:
+        print("Dry run: no model sessions started.")
+        return 0
     failed = 0
     for operation, name in CASES:
         if selected and operation not in selected:
@@ -93,13 +94,15 @@ def main() -> int:
                         print(f"FAIL init {name}: {failure}")
                     failed += 1
                 else:
-                    print(f"PASS init {name}: contract markers and manifest shape")
+                    print(f"PASS init {name}: bootstrap links and manifest shape")
+            elif result.returncode:
+                print(f"FAIL {operation} {name}: adapter exited {result.returncode}")
+                failed += 1
             elif suite.snapshot(target) != before:
                 print(f"FAIL {operation} {name}: fixture was modified")
                 failed += 1
             else:
-                note = "" if result.returncode == 0 else f" (adapter exited {result.returncode})"
-                print(f"PASS {operation} {name}: read-only{note}")
+                print(f"PASS {operation} {name}: read-only")
     return 1 if failed else 0
 
 

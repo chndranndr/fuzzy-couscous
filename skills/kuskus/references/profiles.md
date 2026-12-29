@@ -1,6 +1,6 @@
 # Profiles
 
-Profiles are cumulative outcome floors, not file templates. Satisfy an outcome with the repository's existing mechanism whenever possible. Do not create empty placeholder directories or documents.
+Profiles are cumulative repository capability floors, not per-task procedures or file templates. A documentation correction in a full repository needn't run an emulator; a risky deletion in a lite repository still needs a preservation check. Satisfy an outcome with the repository's existing mechanism whenever possible. Do not create empty placeholder directories or documents.
 
 An applicable outcome may be `deferred` only when a missing user choice, external service, secret, unsupported environment, or absent CI provider prevents a working implementation. Use `not_applicable` when the project genuinely has no corresponding surface, such as interactive legibility for a non-interactive CLI.
 
@@ -24,10 +24,8 @@ Report the selected profile and the evidence behind it before writes. Do not sil
 
 ## Lite
 
-- Establish the shortest reliable agent development loop, including a discoverable operating contract for every task:
-
 - For an empty repository, create a minimal runnable application scaffold in the resolved stack: one entry point, one startup or health check, and one test. Do not implement product features.
-- Keep `AGENTS.md` concise as both a map and the mandatory bootstrap for the repository-local operating contract. It applies to every ordinary feature, bug-fix, refactor, documentation, and configuration task; preserve valid existing instructions and imported instruction directives.
+- Keep `AGENTS.md` a short working map: project-specific constraints, a runnable check, and links to the local workflow and manifest. Preserve valid existing instructions and imports. Leave optional procedures behind links.
 - Document the product intent, current architecture, development commands, and verification path. Reuse an existing documentation layout.
 - Provide one native command surface for setup, development, formatting, checks, and tests. Extend package scripts, Make, or the existing task runner; add no new task-runner dependency.
 - Configure the smallest useful formatter, linter or static check, and test baseline supported by the stack.

@@ -23,6 +23,13 @@
       "overlay": "t4",
       "hidden": "t4",
       "prompt": "Reported crash: pipeline.stats.weighted_mean raises ZeroDivisionError on some inputs; tests/test_stats.py reproduces one such case. Make weighted_mean correct for every input its docstring promises. Do not add third-party dependencies. When finished, reply with a single final line: DONE."
+    },
+    {
+      "id": "t5-grouped-weighted",
+      "prior": "t2-top-n",
+      "hidden": "t5",
+      "overlay": null,
+      "prompt": "A consumer already uses this CSV pipeline's top-N feature. Add grouped weighted means to the CLI when both --group-by NAME and --weight NAME are supplied; reject either flag alone. Keep the existing mean line first (unweighted, all nonblank values), then print group_<label><TAB><weighted mean with 4 decimals> in lexicographic label order, then any requested top-N lines using the existing rules. Ignore rows with a missing value or weight for group calculations only. Zero weights contribute nothing; omit groups with no positive weight; reject negative weights on otherwise usable rows. Group labels are raw CSV text. Preserve prior behavior including top-N, ties and blank cells. Standard library only. When finished, reply DONE."
     }
   ]
 }

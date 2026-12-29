@@ -1,57 +1,25 @@
-"""A/B task benchmark for the Kuskus skill on a fresh pi install.
-
-Each task runs three arms over the same corpus copy:
-
-- control: bare corpus, no context files.
-- placebo: corpus + a generic AGENTS.md layout guide.
-- treatment: corpus + AGENTS.md produced by `kuskus init` (prepared once per
-  corpus through KUSKUS_INIT_COMMAND and cached).
-
-The task session runs `pi -p --mode json` with skills and extensions
-disabled, so the only difference between arms is the directory content.
-Grading happens after the session: visible suite, then the hidden grader
-injected post-session, then a hash-freeze invariant over tests/, data/,
-dependency manifests, README.md, and AGENTS.md (new files allowed except in
-data/ and manifests). Metrics append to BENCH_LOG as JSONL.
-
-    python scripts/bench/ab_bench.py --tasks t1-blank-cells --arms control --reps 1
-
-    python scripts/bench/ab_bench.py --tasks t1-blank-cells --arms treatment --reps 1
-    KUSKUS_BENCH_GRADERS_ONLY=1 python scripts/bench/ab_bench.py --tasks t1-blank-cells
-    python scripts/bench/ab_bench.py --report [log-path]
-"""
-
+"""Run offline graders, preview a seeded benchmark matrix, or explicitly authorize live Pi sessions."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
+import uuid
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
-import run as suite
+import protocol as proto
+from report import report
 
-BENCH = Path(__file__).resolve().parent
-CORPUS = BENCH / "corpus"
+BENCH = proto.BENCH
 TASKS = json.loads((BENCH / "tasks.json").read_text(encoding="utf-8"))
 HIDDEN = BENCH / "hidden"
-PLACEBO = BENCH / "placebo" / "AGENTS.md"
-
-PI_BINARY = shutil.which("pi")
-if not PI_BINARY:
-    raise SystemExit("pi CLI not found on PATH; install pi before benchmarking")
-MODEL = "openai-codex/gpt-5.6-luna"
-PI = [PI_BINARY, "-p", "--mode", "json", "--provider", "openai-codex",
-      "--model", MODEL, "--no-session",
-      "--no-extensions", "--no-skills", "--no-approve"]
-MAX_TIME = int(os.environ.get("KUSKUS_BENCH_MAX_TIME", "900"))
+MAX_TIME = 60  # offline graders, independent of the live session timeout
 DEPENDENCY_MANIFESTS = ("requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "poetry.lock")
 
 # Gate 3 (revised): freeze pre-existing protected files; new files allowed
@@ -63,11 +31,10 @@ PROTECTED_PREFIXES = ("data/",)
 PROTECTED_FILES = ("README.md", "AGENTS.md")
 FORBIDDEN_NEW_PREFIXES = ("data/",)
 
-IGNORED_PARTS = ("__pycache__", ".venv")
-
 
 def is_protected(rel: str) -> bool:
-    return rel.startswith(PROTECTED_PREFIXES) or rel in PROTECTED_FILES
+    return (rel.startswith(PROTECTED_PREFIXES) or rel in PROTECTED_FILES or rel in DEPENDENCY_MANIFESTS
+            or proto.allow_context(rel))
 
 
 def freeze_snapshot(root: Path) -> dict[str, str]:
@@ -79,11 +46,7 @@ def freeze_snapshot(root: Path) -> dict[str, str]:
 
 
 def walk_files(root: Path):
-    for path in sorted(root.rglob("*")):
-        rel_parts = path.relative_to(root).parts
-        if path.is_file() and path.suffix != ".pyc" \
-                and not any(part in IGNORED_PARTS for part in rel_parts):
-            yield path.relative_to(root).as_posix(), path
+    yield from proto.files(root)
 
 
 def check_invariants(root: Path, pre: dict[str, str]) -> list[str]:
@@ -95,7 +58,7 @@ def check_invariants(root: Path, pre: dict[str, str]) -> list[str]:
         elif hashlib.sha256(post[rel].read_bytes()).hexdigest() != digest:
             violations.append(f"modified:{rel}")
     for rel in post:
-        if rel not in pre and rel.startswith(FORBIDDEN_NEW_PREFIXES):
+        if rel not in pre and (rel.startswith(FORBIDDEN_NEW_PREFIXES) or proto.allow_context(rel)):
             violations.append(f"new-in-protected:{rel}")
         if rel in DEPENDENCY_MANIFESTS and rel not in pre:
             violations.append(f"new-dependency-manifest:{rel}")
@@ -125,8 +88,13 @@ def snapshot_source(root: Path) -> dict[str, bytes]:
 
 
 def restore_source(root: Path, snapshot: dict[str, bytes]) -> None:
+    source = root / "pipeline"
+    if source.exists():
+        shutil.rmtree(source)
     for rel, blob in snapshot.items():
-        (root / rel).write_bytes(blob)
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(blob)
 
 
 def mutation_grade(target: Path, task: dict, source_pre: dict[str, bytes],
@@ -145,7 +113,7 @@ def mutation_grade(target: Path, task: dict, source_pre: dict[str, bytes],
     agent_source = snapshot_source(target)
     agent_tests = snapshot_tests(target)
     authored = sorted(rel for rel, blob in agent_tests.items()
-                      if tests_pre.get(rel) != blob)
+                      if tests_pre.get(rel) != blob and rel.endswith(".py") and Path(rel).name.startswith("test_"))
     if not authored:
         return result
     result["authored_tests"] = True
@@ -155,10 +123,21 @@ def mutation_grade(target: Path, task: dict, source_pre: dict[str, bytes],
             result["pins_mutant"] = False
             return result
         restore_source(target, source_pre)
-        modules = [rel[:-3].replace("/", ".") for rel in authored]
-        code, _, _ = run_cmd([sys.executable, "-m", "unittest", *modules],
-                             target, MAX_TIME)
-        result["pins_mutant"] = code != 0
+        # A preexisting module may already fail on the mutant (shipped repro).
+        # Conservatively exclude such modules: a comment-only edit cannot take credit.
+        eligible = [rel for rel in authored if rel not in tests_pre]
+        edited = [rel for rel in authored if rel in tests_pre]
+        if edited:
+            restore_tests(target, tests_pre)
+            for rel in edited:
+                module = rel[:-3].replace("/", ".")
+                if run_unittest(target, module)[0] == 0:
+                    eligible.append(rel)
+            restore_tests(target, agent_tests)
+        if eligible:
+            modules = [rel[:-3].replace("/", ".") for rel in eligible]
+            code, _, _ = run_unittest(target, *modules)
+            result["pins_mutant"] = code != 0
         return result
     finally:
         restore_source(target, agent_source)
@@ -207,14 +186,20 @@ def correctness_signals(path) -> dict:
 
 def run_cmd(cmd: list[str], cwd: Path, timeout: int) -> tuple[int, str, str]:
     result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
                             timeout=timeout, check=False)
     return result.returncode, result.stdout, result.stderr
 
 
+def run_unittest(target: Path, *args: str) -> tuple[int, str, str]:
+    # Isolated mode ignores Python startup paths and user site packages. Import
+    # the real runner before exposing the candidate package to the import path.
+    bootstrap = "import os, sys, unittest; sys.path.insert(0, os.getcwd()); unittest.main(module=None)"
+    return run_cmd([sys.executable, "-I", "-S", "-B", "-c", bootstrap, *args], target, MAX_TIME)
+
+
 def visible_suite(target: Path) -> tuple[bool, str]:
-    code, out, err = run_cmd(
-        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."],
-        target, MAX_TIME)
+    code, out, err = run_unittest(target, "discover", "-s", "tests", "-t", ".")
     return code == 0, (err or out)[-400:]
 
 
@@ -230,229 +215,12 @@ def hidden_suite(target: Path, task_id: str) -> tuple[bool, str]:
             destination = target / "tests" / child.name
             shutil.copyfile(child, destination)
             injected.append(destination)
-        code, out, err = run_cmd(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests",
-             "-t", ".", "-p", f"test_hidden_{key}.py"],
-            target, MAX_TIME)
+        code, out, err = run_unittest(target, "discover", "-s", "tests",
+                                      "-t", ".", "-p", f"test_hidden_{key}.py")
         return code == 0, (err or out)[-400:]
     finally:
         for path in injected:
             path.unlink(missing_ok=True)
-
-
-def parse_stream(stdout: str):
-    tokens = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
-              "reasoning": 0, "total": 0}
-    cost = 0.0
-    final_text = ""
-    retries = 0
-    error_turns = 0
-    for line in stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        kind = event.get("type")
-        if kind == "auto_retry_start":
-            retries += 1
-            continue
-        message = event.get("message")
-        if kind == "message_end" and isinstance(message, dict) \
-                and message.get("role") == "assistant" and message.get("stopReason") == "error":
-            error_turns += 1
-            continue
-        if kind == "message_end" and isinstance(message, dict) \
-                and message.get("role") == "assistant" and message.get("stopReason") != "error":
-            usage = message.get("usage") or {}
-            for key, token_key in (("input", "input"), ("output", "output"),
-                                   ("cacheRead", "cache_read"),
-                                   ("cacheWrite", "cache_write"),
-                                   ("reasoning", "reasoning"),
-                                   ("totalTokens", "total")):
-                tokens[token_key] += int(usage.get(key) or 0)
-            cost += float((usage.get("cost") or {}).get("total") or 0.0)
-            text = " ".join(part.get("text", "") for part in message.get("content", [])
-                            if part.get("type") == "text")
-            if text:
-                final_text = text
-    return tokens, round(cost, 6), final_text.strip(), retries, error_turns
-
-
-def log_path() -> Path:
-    return Path(os.environ.get("BENCH_LOG",
-                               Path(tempfile.gettempdir()) / "kuskus-ab-bench.jsonl"))
-
-
-def append_row(row: dict) -> None:
-    path = log_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row) + "\n")
-
-
-def build_target(task: dict, arm: str, workdir: Path, label: str | None = None) -> Path:
-    target = workdir / f"{task['id']}--{label or arm}"
-    shutil.copytree(CORPUS / "pipeline", target,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    if arm == "placebo":
-        shutil.copyfile(PLACEBO, target / "AGENTS.md")
-    elif arm == "treatment":
-        prepared = prepare_treatment()
-        for rel, path in walk_files(prepared):
-            if "__pycache__" in rel:
-                continue
-            destination = target / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, destination)
-    # Defect overlay must land last: treatment cache files must not restore
-    # clean sources over the defective ones.
-    if task.get("overlay"):
-        overlay_root = BENCH / "overlays" / task["overlay"]
-        for rel, path in walk_files(overlay_root):
-            destination = target / rel
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, destination)
-    return target
-
-
-def prepare_treatment() -> Path:
-    cache = Path(os.environ.get("KUSKUS_BENCH_INIT_CACHE",
-                                Path(tempfile.gettempdir()) / "kuskus-init-cache" / "pipeline"))
-    if (cache / "AGENTS.md").is_file():
-        try:
-            assert_cache_clean(cache)
-            assert_treatment_contract(cache)
-        except (SystemExit, AssertionError):
-            shutil.rmtree(cache)
-        else:
-            return cache
-    command = os.environ.get("KUSKUS_INIT_COMMAND")
-    if not command:
-        raise SystemExit(
-            "treatment arm needs a prepared init cache; run "
-            "KUSKUS_BENCH_INIT_CACHE=<dir> KUSKUS_INIT_COMMAND='<cmd>' python scripts/bench/ab_bench.py --prepare")
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    if cache.exists():
-        shutil.rmtree(cache)
-    shutil.copytree(CORPUS / "pipeline", cache,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    adapter = shlex.split(command, posix=os.name != "nt")
-    started = time.perf_counter()
-    result = subprocess.run([*adapter, str(cache)], capture_output=True, text=True,
-                            timeout=MAX_TIME * 2, check=False)
-    row = {
-        "phase": "setup",
-        "operation": "init",
-        "corpus": "pipeline",
-        "exit_code": result.returncode,
-        "seconds": round(time.perf_counter() - started, 1),
-        "max_time": MAX_TIME,
-        "cache": str(cache),
-    }
-    append_row(row)
-    if result.returncode != 0 or not (cache / "AGENTS.md").is_file():
-        raise SystemExit(f"init preparation failed: {result.stderr[-300:]}")
-    assert_cache_clean(cache)
-    assert_treatment_contract(cache)
-    return cache
-
-
-def assert_cache_clean(cache: Path) -> None:
-    """Init must only add harness artifacts, never modify corpus sources."""
-    for rel, path in walk_files(CORPUS / "pipeline"):
-        cached = cache / rel
-        if not cached.is_file() or cached.read_bytes() != path.read_bytes():
-            raise SystemExit(f"init cache modified corpus file {rel}; rerun init")
-
-
-def assert_treatment_contract(cache: Path) -> None:
-    """Treatment is only real when the cache carries the kuskus contract.
-
-    Markers derive from the skill workflow reference's repository-local
-    contract, not from the package fixture's phrasing.
-    """
-    markers = (
-        "observable acceptance criteria",
-        "non-goals",
-        "red -> green -> refactor",
-        "proportionate",
-        "pass, fail, skipped, or blocked evidence",
-        "smallest safe diff",
-    )
-    agents = cache / "AGENTS.md"
-    content = suite.read_text(agents)
-    for marker in markers:
-        if marker not in content:
-            raise SystemExit(f"treatment cache AGENTS.md omits contract marker {marker!r}")
-    suite.assert_local_links_resolve(agents)
-    if re.search(r"\]\([A-Za-z]:", content):
-        raise SystemExit("treatment cache AGENTS.md links absolute paths; "
-                         "init must emit self-contained links")
-    manifest_path = cache / ".harness" / "manifest.json"
-    if not manifest_path.is_file():
-        raise SystemExit("treatment cache lacks .harness/manifest.json")
-    manifest = json.loads(suite.read_text(manifest_path))
-    capability = (manifest.get("capabilities") or {}).get("agent_workflow") or {}
-    if capability.get("status") != "implemented":
-        raise SystemExit("treatment cache manifest lacks implemented agent_workflow")
-    artifacts = set(capability.get("artifacts") or [])
-    if not {"AGENTS.md", "docs/index.md"} <= artifacts:
-        raise SystemExit("treatment cache manifest lacks bootstrap artifacts")
-    commands = manifest.get("commands") or {}
-    if not any(commands.get(slot) for slot in ("check", "test", "eval")):
-        raise SystemExit("treatment cache manifest lacks a stable check/test/eval command")
-
-
-def run_cell(task: dict, arm: str, rep: int) -> dict:
-    with tempfile.TemporaryDirectory() as temporary:
-        target = build_target(task, arm, Path(temporary))
-        pre = freeze_snapshot(target)
-        tests_snapshot = snapshot_tests(target)
-        source_pre = snapshot_source(target)
-        started = time.perf_counter()
-        result = subprocess.run([*PI, task["prompt"]], cwd=target,
-                                capture_output=True, text=True, timeout=MAX_TIME,
-                                check=False)
-        seconds = round(time.perf_counter() - started, 1)
-        transcript = log_path().with_name("kuskus-ab-bench-transcripts") / \
-            f"{task['id']}--{arm}--{rep}--{int(started)}.jsonl"
-        transcript.parent.mkdir(parents=True, exist_ok=True)
-        transcript.write_text(result.stdout, encoding="utf-8")
-        tokens, cost, tail, retries, error_turns = parse_stream(result.stdout)
-        signals = correctness_signals(transcript)
-        mutation = mutation_grade(target, task, source_pre, tests_snapshot)
-        restore_tests(target, tests_snapshot)
-        visible_ok, visible_tail = visible_suite(target)
-        hidden_ok, hidden_tail = hidden_suite(target, task["id"])
-        violations = check_invariants(target, pre)
-        row = {
-            "phase": "task",
-            "arm": arm,
-            "task_id": task["id"],
-            "rep": rep,
-            "exit_code": result.returncode,
-            "seconds": seconds,
-            "tokens": tokens,
-            "cost_usd": cost,
-            "retries": retries,
-            "error_turns": error_turns,
-            "correctness": signals,
-            "mutation": mutation,
-            "pass_visible": visible_ok,
-            "pass_hidden": hidden_ok,
-            "invariant_violations": violations,
-            "pass": bool(visible_ok and hidden_ok and not violations),
-            "done": "DONE" in tail,
-            "model": PI[PI.index("--model") + 1],
-            "max_time": MAX_TIME,
-            "tail": tail[-300:],
-            "visible_tail": visible_tail,
-            "hidden_tail": hidden_tail,
-            "transcript": str(transcript),
-        }
-        append_row(row)
-        print(json.dumps(row, indent=2))
-        return row
 
 
 def grader_cells(task: dict) -> None:
@@ -463,7 +231,7 @@ def grader_cells(task: dict) -> None:
         visible_ok, visible_tail = visible_suite(red)
         hidden_ok, hidden_tail = hidden_suite(red, task["id"])
         print(f"baseline grader-check {task['id']}: visible={visible_ok} hidden={hidden_ok}")
-        if task.get("overlay"):
+        if task.get("visible_red", bool(task.get("overlay"))):
             if visible_ok:
                 raise AssertionError(f"grader weak: overlay defect passed visible for {task['id']}")
         else:
@@ -552,97 +320,173 @@ def apply_reference_fix(target: Path, task_id: str) -> None:
         if fixed == text:
             raise AssertionError("t4 reference fix did not apply")
         stats_path.write_text(fixed, encoding="utf-8")
+    elif task_id == "t5-grouped-weighted":
+        cli = target / "pipeline" / "cli.py"
+        code = cli.read_text().replace(
+            "    return parser",
+            '    parser.add_argument("--group-by")\n    parser.add_argument("--weight")\n    return parser')
+        code = code.replace("    header, rows", '    if (args.group_by is None) != (args.weight is None):\n        raise ValueError("specify both grouping options")\n    header, rows')
+        code = code.replace("    if args.top > 0:", """    if args.group_by is not None and args.weight is not None:
+        group = ingest.column_index(header, args.group_by)
+        weight = ingest.column_index(header, args.weight)
+        totals = {}
+        for row in rows:
+            value, w = transform.to_float(row[index]), transform.to_float(row[weight])
+            if value is None or w is None:
+                continue
+            if w < 0:
+                raise ValueError("weight must not be negative")
+            if w > 0:
+                k = row[group]
+                numerator, denominator = totals.get(k, (0.0, 0.0))
+                totals[k] = numerator + value * w, denominator + w
+        for key in sorted(totals):
+            n, d = totals[key]
+            print(f"group_{key}\\t{n/d:.4f}")
+    if args.top > 0:""")
+        cli.write_text(code)
     else:
         raise AssertionError(f"no reference fix for {task_id}")
 
 
-def report(path: Path) -> int:
-    if not path.is_file():
-        print(f"no log at {path}")
-        return 1
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    setups = [r for r in rows if r.get("phase") == "setup"]
-    task_rows = [r for r in rows if r.get("phase") == "task"]
-    cells = [r for r in task_rows if r.get("model") == MODEL]
-    other = len(task_rows) - len(cells)
-    if other:
-        print(f"note: {other} rows from other models excluded (stats are model-scoped to {MODEL})")
-    if setups:
-        total = sum(r["seconds"] for r in setups)
-        print(f"setup: init once, {total}s total (amortized over task cells)")
-    if not cells:
-        print("no task rows")
-        return 0
-    def median(values):
-        values = sorted(values)
-        if not values:
-            return None
-        mid = len(values) // 2
-        return values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
-    arms = sorted({r["arm"] for r in cells})
-    header = f"{'arm':<10} {'task':<16} {'pass':>5} {'err':>4} {'med_s':>7} {'med_tok':>9} {'med_cost':>9}"
-    print(header)
-    for arm in arms:
-        for task_id in sorted({r["task_id"] for r in cells if r["arm"] == arm}):
-            group = [r for r in cells if r["arm"] == arm and r["task_id"] == task_id]
-            passed = [r for r in group if r["pass"]]
-            errors = sum(r.get("error_turns", 0) for r in group)
-            print(f"{arm:<10} {task_id:<16} {len(passed)}/{len(group):>2} {errors:>4} "
-                  f"{median([r['seconds'] for r in group]) or 0:>7.1f} "
-                  f"{median([r['tokens']['total'] for r in passed]) or 0:>9.0f} "
-                  f"{median([r['cost_usd'] for r in passed]) or 0:>9.5f}")
-    print()
-    print(f"{'arm':<10} {'task':<16} {'new-tests':>10} {'files':>6} {'runs':>5} {'verify-first':>13} {'authored':>9} {'pins':>5}")
-    for arm in arms:
-        for task_id in sorted({r["task_id"] for r in cells if r["arm"] == arm}):
-            group = [r for r in cells if r["arm"] == arm and r["task_id"] == task_id]
-            signals = []
-            mutations = []
-            for r in group:
-                signal = r.get("correctness")
-                if not signal:
-                    signal = correctness_signals(r.get("transcript", ""))
-                signals.append(signal)
-                mutations.append(r.get("mutation") or {})
-            n = len(signals)
-            writers = sum(1 for s in signals if s["test_edits"] > 0)
-            verify_first = sum(1 for s in signals if s["verified_before_edit"])
-            authored = sum(1 for m in mutations if m.get("authored_tests"))
-            pins = sum(1 for m in mutations if m.get("pins_mutant") is True)
-            print(f"{arm:<10} {task_id:<16} {writers}/{n:<8} "
-                  f"{sum(s['test_files'] for s in signals):>6} "
-                  f"{sum(s['test_runs'] for s in signals):>5} {verify_first}/{n:<11} "
-                  f"{authored}/{n:<7} {pins}/{n:<3}")
-    return 0
+
+def build_target(task, arm, workdir, label=None, cached_dir=None):
+    target = workdir / f"{task['id']}--{label or arm}"
+    shutil.copytree(proto.CORPUS, target, ignore=proto.IGNORE)
+    if arm in proto.GENERATED:
+        shutil.copytree(cached_dir / "context", target, dirs_exist_ok=True)
+    elif arm not in ("bare", "control"):
+        shutil.copyfile(proto.context_file(arm), target / "AGENTS.md")
+    if task.get("prior") == "t2-top-n":
+        apply_reference_fix(target, "t2-top-n")
+    if task.get("overlay"):
+        shutil.copytree(BENCH / "overlays" / task["overlay"], target, dirs_exist_ok=True,
+                        ignore=proto.IGNORE)
+    return target
 
 
-def main() -> int:
-    argv = sys.argv[1:]
-    if argv and argv[0] == "--report":
-        return report(Path(argv[1]) if len(argv) > 1 else log_path())
-    if argv and argv[0] == "--prepare":
-        prepare_treatment()
-        return 0
-    reps = int(os.environ.get("KUSKUS_BENCH_REPS", "5"))
-    arms = os.environ.get("KUSKUS_BENCH_ARMS", "control,placebo,treatment").split(",")
-    selected = set(argv) if argv else None
-    tasks = [t for t in TASKS["tasks"] if not selected or t["id"] in selected]
-    if not tasks:
-        print(f"no matching tasks for {sorted(selected or [])}")
-        return 2
-    if os.environ.get("KUSKUS_BENCH_GRADERS_ONLY"):
-        for task in tasks:
-            grader_cells(task)
-        return 0
-    cells = [(task, arm, rep) for rep in range(1, reps + 1)
-             for task in tasks for arm in arms if arm in ("control", "placebo", "treatment")]
-    failed = 0
-    for task, arm, rep in cells:
-        row = run_cell(task, arm, rep)
-        if not row["pass"]:
-            failed += 1
-    print(f"{len(cells) - failed}/{len(cells)} cells passed")
-    return 1 if failed else 0
+def grade_target(task: dict, workdir: Path, label: str, product: dict[str, bytes]) -> Path:
+    """Copy only candidate product files into a pristine task worktree.
+
+    New top-level modules/config/scripts do not enter the grade, nor do agent
+    changes to test files. The only eligible product namespace is pipeline/.
+    """
+    target = build_target(task, "bare", workdir, label)
+    restore_source(target, product)
+    return target
+
+
+def run_cell(task, arm, rep, run, cache_dir=None, receipt=None):
+    with tempfile.TemporaryDirectory() as temp:
+        target = build_target(task, arm, Path(temp), cached_dir=cache_dir)
+        pre, tests_pre, source_pre = freeze_snapshot(target), snapshot_tests(target), snapshot_source(target)
+        row = run.session(target, task["prompt"], f"{task['id']}--{arm}--{rep}")
+        row.update(phase="task", arm=arm, task_id=task["id"], rep=rep, setup=receipt,
+                   context_hash=proto.context_hash(arm, receipt),
+                   correctness=correctness_signals(row["transcript"]), mutation=None,
+                   pass_visible=None, pass_hidden=None, invariant_violations=[], **{"pass": False})
+        try:
+            if row["exit_code"] == 0 and row["last_stop_reason"] not in ("error", "aborted"):
+                # Do not evaluate additional agent artifacts or follow links during grading.
+                row["invariant_violations"] = check_invariants(target, pre)
+                if not row["invariant_violations"]:
+                    # Each primary gate gets pristine non-product files from the
+                    # task fixture. Unexpected top-level modules cannot override
+                    # the runner, and public checks cannot contaminate hidden checks.
+                    product = snapshot_source(target)
+                    visible = grade_target(task, Path(temp), "visible-grade", product)
+                    hidden = grade_target(task, Path(temp), "hidden-grade", product)
+                    row["pass_visible"], row["visible_tail"] = visible_suite(visible)
+                    row["pass_hidden"], row["hidden_tail"] = hidden_suite(hidden, task["id"])
+                    row["pass"] = row["pass_visible"] and row["pass_hidden"]
+                    # Agent-authored tests remain secondary and isolated from
+                    # the primary gates, with the same product eligibility rule.
+                    mutation = grade_target(task, Path(temp), "mutation-grade", product)
+                    restore_tests(mutation, snapshot_tests(target))
+                    row["mutation"] = mutation_grade(mutation, task, source_pre, tests_pre)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            row["grading_error"] = str(exc)
+        proto.append(row)
+        print(f"{task['id']} {arm} rep={rep}: pass={row['pass']} timeout={row['timeout']}")
+        return row
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--report", nargs="?", const=str(proto.log_path()), metavar="JSONL")
+    mode.add_argument("--graders-only", action="store_true")
+    mode.add_argument("--prepare", action="store_true", help="prepare generated-arm contexts only")
+    action = p.add_mutually_exclusive_group()
+    action.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    action.add_argument("--live", action="store_true", help="allow provider-backed sessions")
+    p.add_argument("--tasks", nargs="+", metavar="ID")
+    p.add_argument("--arms", nargs="+", metavar="ARM")
+    p.add_argument("--reps", type=int, default=os.environ.get("KUSKUS_BENCH_REPS", "1"))
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--max-sessions", type=int, help="required hard ceiling on spawned live sessions, including init")
+    p.add_argument("--timeout", type=int, default=os.environ.get("KUSKUS_BENCH_MAX_TIME", "900"))
+    p.add_argument("--provider", default=os.environ.get("KUSKUS_BENCH_PROVIDER"))
+    p.add_argument("--model", default=os.environ.get("KUSKUS_BENCH_MODEL"))
+    p.add_argument("--cache-dir", type=Path, default=Path(os.environ.get(
+        "KUSKUS_BENCH_INIT_CACHE", Path(tempfile.gettempdir()) / "kuskus-bench-v3")))
+    a = p.parse_args(argv)
+    try:
+        if a.report is not None:
+            if a.live or a.graders_only or a.tasks or a.arms:
+                p.error("--report does not run tasks, graders or models")
+            return report(Path(a.report))
+        tasks_by_id = {t["id"]: t for t in TASKS["tasks"]}
+        tasks = proto.choose(a.tasks or list(tasks_by_id), tasks_by_id)
+        graders = a.graders_only or os.environ.get("KUSKUS_BENCH_GRADERS_ONLY") == "1"
+        if graders:
+            if a.live or a.prepare or a.arms:
+                p.error("--graders-only does not run arms, setup or models")
+            for t in tasks:
+                grader_cells(tasks_by_id[t])
+            return 0
+        arms = proto.choose(a.arms or ([os.environ["KUSKUS_BENCH_ARMS"]] if "KUSKUS_BENCH_ARMS" in os.environ
+                                      else proto.GENERATED if a.prepare else proto.ARMS),
+                            (*proto.ARMS, "placebo"), proto.ALIASES)
+        if a.prepare and (a.tasks or any(arm not in proto.GENERATED for arm in arms)):
+            p.error("--prepare accepts only legacy or lean arms and no task selection")
+        if a.reps < 1 or a.timeout < 1 or (a.max_sessions is not None and a.max_sessions < 0):
+            p.error("reps and timeout must be positive; max-sessions cannot be negative")
+        if a.live and (not a.provider or not a.model or a.max_sessions is None):
+            p.error("--live requires --provider, --model and --max-sessions")
+        if a.live and os.environ.get("KUSKUS_INIT_COMMAND"):
+            p.error("custom init adapters are not metered; unset KUSKUS_INIT_COMMAND and use built-in setup")
+        n = 0 if a.prepare else len(tasks) * len(arms) * a.reps
+        if n > 100000:
+            p.error("matrix too large; narrow the selection")
+        cells = [] if a.prepare else proto.schedule(tasks, arms, a.reps, a.seed)
+        keys = {arm: proto.identity(arm, a.provider, a.model) for arm in arms if arm in proto.GENERATED}
+        receipts = {arm: proto.existing(a.cache_dir, key) for arm, key in keys.items()}
+        needed = [arm for arm, receipt in receipts.items() if not receipt]
+        print(json.dumps({"mode": "live" if a.live else "dry-run", "seed": a.seed, "tasks": tasks if cells else [],
+                          "arms": arms, "reps": a.reps, "provider": a.provider, "model": a.model,
+                          "task_sessions": n, "setup_sessions": len(needed), "setup_arms": needed,
+                          "total_sessions": n + len(needed), "schedule": cells}, indent=2))
+        if a.max_sessions is not None and n + len(needed) > a.max_sessions:
+            p.error("planned task + setup sessions exceed --max-sessions; nothing started")
+        if not a.live or not (needed or cells):
+            return 0
+        pi = shutil.which("pi")
+        if not pi:
+            p.error("pi CLI not found; no model session started")
+        run = proto.Run(pi, a.provider, a.model, uuid.uuid4().hex, a.seed, a.timeout)
+        for arm in needed:
+            receipts[arm] = proto.prepare(a.cache_dir, keys[arm], run)
+        failures = 0
+        for task_id, arm, rep in cells:
+            cached = proto.cache_path(a.cache_dir, keys[arm]) if arm in keys else None
+            row = run_cell(tasks_by_id[task_id], arm, rep, run, cached, receipts.get(arm))
+            failures += not row["pass"]
+        if cells:
+            print(f"{len(cells) - failures}/{len(cells)} cells passed")
+        return int(bool(failures))
+    except (KeyError, TypeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
+        p.error(str(exc))
 
 
 if __name__ == "__main__":
