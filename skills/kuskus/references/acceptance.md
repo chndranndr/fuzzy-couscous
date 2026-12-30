@@ -44,6 +44,12 @@ Fixtures are minimal and purpose-built. They are not copied production repositor
 - Re-running the same command produces no duplicate artifacts, dependencies, sections, or verification entries.
 - Every applicable profile outcome is implemented, partial with honest evidence, or explicitly deferred. Non-applicable outcomes explain themselves through their status, not placeholder files.
 
+## Android readiness acceptance
+
+The optional [Android helpers](android.md) have a separate deterministic suite: `python tests/android_offline.py` (Python 3.11+). It exercises the shipped read-only planner and POSIX proof helper using temporary fake hosts, modules and a synthetic wrapper; no Android SDK or provider is needed. Configured, missing, mismatched, ambiguous and non-Android inputs must stay scoped and read-only. A stale APK, failed build, malformed manifest header/chunks, corrupt member or wrong application ID must not pass. Require bounded whole-archive integrity plus a trusted external SDK parser identifying the expected package; missing parser leaves validation blocked. The synthetic parser fixture is a control, not Android SDK evidence.
+
+Fixture evidence is not an actual APK build or prompt-level handoff. On an approved host, verify a clean native build and inspect its fresh output. In a second session (including without the shared skill), follow the local guide and reproduce it without reinstall or tracked drift; preserve an honest blocker if the host changed.
+
 ## Command-specific acceptance
 
 ### Status

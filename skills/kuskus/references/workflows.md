@@ -13,6 +13,8 @@
    - other documentation and conventions.
 6. For `auto`, estimate the smallest profile that closes the observed development loop; for an explicit profile, use it without silently widening scope.
 
+For a requested runnable outcome, keep discovery read-only until the target and preparation scope are clear. Select one package: distinguish repository declarations from current-host availability, then propose only the missing delta. A plan does not run project code, write files, download, start services or deploy. For an Android APK use the [scoped Android recipe](android.md). For other stacks follow existing native instructions, not a speculative installer. Preserve reproducible native build/package/smoke/local-deploy commands in the local guide when applicable, not in new v2 command slots. Do not turn a host blocker into a stored readiness flag.
+
 Ask only when a conflict changes a material product or infrastructure choice.
 
 ## Repository-local work after initialization
@@ -28,6 +30,8 @@ Pick verification by **what could go wrong**, not the repository profile. No ris
 | Consequential boundary, e.g. changing cleanup targets or a ledger write | State the invariant and affected consumers. First test against a disposable or copied fixture; include a negative control such as a user-owned file that must survive or a rejected transfer that must leave both balances unchanged. Run applicable integration and required CI checks. | The protected state and expected result have independent evidence, or the gap is clearly reported. Obtain required approvals before irreversible actions. |
 
 These are examples, not gates to fill out. A one-line change to a deletion rule is still consequential. All paths retain mandatory CI, permission and scope boundaries. Report the outcome, what actually ran (or was blocked), and any material untested surface; do not substitute a passing unrelated check or infer whole-system correctness.
+
+When a design depends on re-explaining an owner decision, or an important verification/skill change needs evidence, consult [engineering judgment](judgment.md). Keep only the relevant decision or measurement in the project’s existing guide.
 
 For a repeated or high-impact failure with a reliable signal, use `harden` to extend a test, validator, type, or CI check at its actual boundary. Avoid adding a behavioral checklist to every future task.
 
@@ -80,7 +84,7 @@ For an existing repository:
 
 ## Status
 
-Read the manifest and inspect its listed artifacts, commands, and verification mechanisms. Do not run project checks or write files. Report:
+Do not probe host readiness. Read the manifest and inspect its listed artifacts, commands, and verification mechanisms. Do not run project checks or write files. Report:
 
 - current profile and detected stack;
 - implemented, partial, deferred, and not-applicable capabilities;
@@ -102,7 +106,7 @@ Verify that:
 - documentation links and declared architecture, taste, and domain rules pass their mechanical checks;
 - build or test caches are the only allowed filesystem side effects.
 
-Report exact commands and pass, fail, skipped, or blocked outcomes. Do not repair failures during `doctor`. If a verification entry is invalid, report an evidence gap rather than trusting file presence.
+Report exact commands and pass, fail, skipped, or blocked outcomes. Do not provision tools, deploy, or run a wrapper that could download missing components. Do not repair failures during `doctor`. If a verification entry is invalid, report an evidence gap rather than trusting file presence.
 
 ## Upgrade
 
@@ -175,7 +179,7 @@ implementation
 → final verification
 ```
 
-Use an independent worker only when it materially improves confidence. Review findings that expose a recurring repository gap flow into `harden`.
+Honor repository review/merge rules at the exact candidate SHA; missing gates or a changed SHA cannot inherit approval. Use an independent worker only when it materially improves confidence. Review findings that expose a recurring repository gap flow into `harden`.
 
 ## Garbage collection
 
@@ -186,6 +190,7 @@ When `--dry-run` is supplied, perform the complete evidence scan and category re
 ### Workspace cleanup
 
 - Remove only known generated artifacts, build output, coverage output, or caches whose regeneration path is established.
+- Never treat a shared SDK, toolchain or host cache as project-owned cleanup.
 - Prefer existing cleanup commands and targeted, recoverable changes.
 - Name every removed target and state whether it is recoverable or reproducible.
 
