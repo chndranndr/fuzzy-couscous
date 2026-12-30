@@ -20,6 +20,8 @@ jobs:
           python-version: "3.x"
       - name: Run static/reference suite
         run: python tests/run.py
+      - name: Offline Android recipe controls
+        run: python tests/android_offline.py
       - name: Offline benchmark protocol and negative controls
         run: |
           python tests/benchmark_offline.py

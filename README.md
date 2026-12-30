@@ -39,6 +39,8 @@ KUSKUS_E2E_COMMAND=<adapter> python tests/run.py --e2e
 
 The adapter receives `<operation> <fixture-path>` for `init`, `status`, `doctor`, `upgrade`, `reconcile`, `harden`, and `gc-dry-run`. E2E checks assert init/reconcile convergence and read-only status/doctor/dry-run behavior; `--e2e` exits nonzero when the adapter is unset. CI runs the static suite because credentialed agent execution may require local authentication.
 
+Preparing an Android build? Use the [on-demand recipe](skills/kuskus/references/android.md) to inspect one selected Gradle target, reuse existing tools, and distinguish a plan from a verified fresh APK. Its optional Python helpers are part of the skill, not new Kuskus commands. `python tests/android_offline.py` tests them with synthetic data only.
+
 A bundled OMP adapter and a small benchmark driver ship in `scripts/`:
 
 ```text

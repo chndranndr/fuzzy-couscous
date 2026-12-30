@@ -29,7 +29,7 @@ Treat natural-language equivalents as the same commands. For `init`, a supplied 
 
 ## Route the request
 
-Use the requested operation's section in [workflows](references/workflows.md). Consult [profiles](references/profiles.md) to choose installed outcomes, the [schema](references/manifest.md) when reading or writing a receipt, and [acceptance](references/acceptance.md) for the operation's evidence. Do not load unrelated sections for ordinary repository work.
+Use the requested operation's section in [workflows](references/workflows.md). Consult [profiles](references/profiles.md) to choose installed outcomes, the [schema](references/manifest.md) when reading or writing a receipt, and [acceptance](references/acceptance.md) for the operation's evidence. Load the [Android recipe](references/android.md) only for an Android artifact, and [engineering judgment](references/judgment.md) only for a material decision, handoff or skill evaluation. Do not load unrelated sections for ordinary repository work.
 
 ## Delegation and boundaries
 

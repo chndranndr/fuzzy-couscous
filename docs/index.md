@@ -10,6 +10,7 @@ Kuskus is a file-backed skill package that makes repositories easier for coding 
 - [Skill contract](../skills/kuskus/SKILL.md): invocation and operating instructions.
 - [Reference guidance](../skills/kuskus/references/): profile outcomes, workflows, manifest schema, and acceptance criteria.
 - [Static suite](../tests/run.py): deterministic contract checks, fixture evidence, and optional adapter protocol.
+- [Android recipe](../skills/kuskus/references/android.md): scoped planning, approval and fresh APK proof. Run `python tests/android_offline.py` when changing it. [Judgment](../skills/kuskus/references/judgment.md): owner decisions, measurement and cost-aware ablation.
 - [Marketplace catalog](../.omp-plugin/marketplace.json): OMP marketplace and root-plugin declaration.
 - [CI workflow](../.github/workflows/self-eval.yml): static suite and patch-whitespace checks.
 

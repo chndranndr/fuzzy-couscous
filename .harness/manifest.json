@@ -51,6 +51,8 @@
         "README.md",
         "docs/index.md",
         "skills/kuskus/references/acceptance.md",
+        "skills/kuskus/references/android.md",
+        "skills/kuskus/references/judgment.md",
         "skills/kuskus/references/manifest.md",
         "skills/kuskus/references/profiles.md",
         "skills/kuskus/references/workflows.md"
@@ -100,9 +102,15 @@
     "skills/kuskus/SKILL.md",
     "skills/kuskus/agents/openai.yaml",
     "skills/kuskus/references/acceptance.md",
+    "skills/kuskus/references/android.md",
+    "skills/kuskus/references/judgment.md",
     "skills/kuskus/references/manifest.md",
     "skills/kuskus/references/profiles.md",
     "skills/kuskus/references/workflows.md",
+    "skills/kuskus/scripts/android_plan.py",
+    "skills/kuskus/scripts/prove_debug_apk.py",
+    "skills/kuskus/scripts/verify_debug_apk.py",
+    "tests/android_offline.py",
     "tests/run.py"
   ],
   "commands": {
